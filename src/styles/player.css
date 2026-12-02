@@ -28,16 +28,18 @@
 
 /* The watch route owns the viewport: the shell keeps its slot (the sync
    banner, when it appears) and the stage takes every remaining pixel.
-   `:has()` scopes the shell fix to this route; the fallback below still
-   works. */
+   App.tsx puts `app--watch` on the root for this route, so the shell
+   fix needs no :has() support. */
 
-.app:has(.watch) {
-  height: 100dvh;
-  min-height: 100dvh;
+.app.app--watch {
+  height: 100vh;
+  height: 100svh;
+  min-height: 100vh;
+  min-height: 100svh;
   overflow: hidden;
 }
 
-.app:has(.watch) .app-main {
+.app.app--watch .app-main {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -47,13 +49,14 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
+  min-height: 100vh;
   min-height: 100dvh;
   width: 100%;
   background: #000;
   overscroll-behavior: none;
 }
 
-.app:has(.watch) .watch {
+.app.app--watch .watch {
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -373,6 +376,30 @@
     gap: 4px;
     padding: 0 7px;
     font-size: 11.5px;
+  }
+}
+
+/* Mobile GPU relief ------------------------------------------------- */
+/* Blurring the live video beneath floating chrome forces the compositor
+   to rebuild the backdrop every frame, which is the main source of
+   scroll and playback jank on Android. Phones and coarse-pointer tablets
+   keep the dark translucent fills and borders, but drop the blur. The
+   sheet/backdrop pair is included because a sheet can sit over the
+   playing video. */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .watch-top-row .icon-btn.watch-back,
+  .watch-top-row .server-chips,
+  .sheet-backdrop,
+  .sheet {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Video gets a direct surface; the deck seam is unnecessary on phones. */
+  .watch-stage::before,
+  .watch-stage::after {
+    display: none;
   }
 }
 
@@ -956,6 +983,7 @@
 
   .watchdog-actions {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .watchdog-actions .watchdog-switch {

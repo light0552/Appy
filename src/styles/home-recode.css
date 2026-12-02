@@ -271,3 +271,16 @@
   margin: 52px auto 8px;
   background: linear-gradient(90deg, transparent, var(--accent-line), transparent);
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   The recode header lightens its fill to 88% so the blur can breathe
+   through it. With the blur removed (home.css block) the bar needs a
+   little more body, otherwise the greeting washes out over the hero.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .home-header {
+    background-color: color-mix(in srgb, var(--bg) 96%, transparent);
+  }
+}

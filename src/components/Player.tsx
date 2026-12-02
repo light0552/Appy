@@ -13,6 +13,8 @@ export interface PlayerProps {
    */
   nonce?: number | string;
   onTimeout?: () => void;
+  /** Fired when the provider document commits inside the frame. */
+  onFrameLoad?: () => void;
   timeoutMs?: number;
 }
 
@@ -54,9 +56,11 @@ export default function Player({
   title,
   nonce = 0,
   onTimeout,
+  onFrameLoad,
   timeoutMs = 6000,
 }: PlayerProps) {
   const onTimeoutRef = useRef(onTimeout);
+  const timeoutRef = useRef(timeoutMs);
   /** Unique per mount: remounting is exactly what a fresh request means. */
   const [requestTag] = useState(() =>
     `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
@@ -68,40 +72,58 @@ export default function Player({
     onTimeoutRef.current = onTimeout;
   }, [onTimeout]);
 
+  useEffect(() => {
+    timeoutRef.current = timeoutMs;
+  }, [timeoutMs]);
+
   // Restart whenever the URL changes so switching servers gets a fresh grace period.
   // Returning to the foreground restarts the SAME single timer: providers fire
   // popunders ~1s after the tap (cross-origin — unwedgeable from here), so the
-  // 6s grace period must not keep counting while the user is in the ad tab.
+  // grace period must not keep counting while the user is in the ad tab.
   // The frame is cross-origin and its <video> is unreadable, so the only honest
   // recovery signal is a fresh grace window, not an inspection of playback.
+  //
+  // The watchdog is one-shot per src/mount: once it has fired, focus or
+  // visibility changes may not re-arm it for the same src. Only a new src
+  // (which remounts the iframe) resets the latch.
   useEffect(() => {
-    if (!onTimeoutRef.current) return;
+    let fired = false;
+    let timer: number | undefined;
 
-    // Exactly one timer: every restart clears the previous id first.
-    let timer = window.setTimeout(() => {
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+
+    const fire = () => {
+      if (fired) return;
+      fired = true;
+      clearTimer();
       onTimeoutRef.current?.();
-    }, timeoutMs);
+    };
 
     const startGracePeriod = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        onTimeoutRef.current?.();
-      }, timeoutMs);
+      if (fired) return;
+      clearTimer();
+      timer = window.setTimeout(fire, timeoutRef.current);
     };
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") startGracePeriod();
     };
 
+    startGracePeriod();
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("focus", startGracePeriod);
 
     return () => {
-      window.clearTimeout(timer);
+      clearTimer();
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("focus", startGracePeriod);
     };
-  }, [src, timeoutMs]);
+  }, [src]);
 
   return (
     <div className="player-frame">
@@ -112,6 +134,7 @@ export default function Player({
         allow={IFRAME_ALLOW}
         allowFullScreen
         referrerPolicy="no-referrer"
+        onLoad={onFrameLoad}
       />
     </div>
   );

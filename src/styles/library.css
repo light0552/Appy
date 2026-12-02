@@ -934,3 +934,30 @@
     color: var(--accent-bright);
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   Selection mode puts a blurred tick box on every card and the passcode
+   sheet is a full-width glass panel. Both lose the backdrop pass here;
+   their fills and borders keep the look. The 68px medallion's layered
+   shadow is small enough to leave alone.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .library-select-box,
+  .library-page .sheet,
+  .library-page .poster-badge {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* The unchecked box sits on bright stills; close its 88% fill up so
+     the outline still reads without the blur. */
+  .library-select-box {
+    background-color: color-mix(in srgb, var(--bg) 94%, transparent);
+  }
+
+  .library-page .poster-badge {
+    background-color: color-mix(in srgb, var(--bg) 88%, var(--surface-2));
+  }
+}

@@ -6,7 +6,12 @@ import { useEffect } from "react";
  * The build writes /version.json (see vite.config.ts). This watcher compares
  * that file with the version compiled into the running JS. On a mismatch it
  * refreshes the service worker and hard-reloads, so a deploy replaces the old
- * bundle even in an already-open tab and even during /watch playback.
+ * bundle in an already-open tab.
+ *
+ * Playback is exempt: while the user is on /watch, version checks and
+ * controller-change reloads are deferred so a deploy can never interrupt a
+ * video. The normal focus/visibility/60s poll simply resumes once the user
+ * navigates away.
  *
  * Everything here is fail-safe: if /version.json is absent (plain `vite dev`
  * or preview) or the network is down, the checks silently do nothing.
@@ -29,6 +34,14 @@ const LOOP_WINDOW_MS = 30_000;
 
 /** Give up on a `/version.json` request after this long. */
 const FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * True on the video playback route. The app is a SPA, so this is evaluated per
+ * check rather than at mount: leaving /watch is enough for updates to resume.
+ */
+function isPlaybackPath(): boolean {
+  return window.location.pathname.startsWith("/watch");
+}
 
 type ReloadRecord = {
   /** Version the reload was aimed at. */
@@ -171,6 +184,9 @@ async function refreshServiceWorker(): Promise<void> {
  */
 async function forceUpdate(targetVersion: string): Promise<void> {
   if (stopped) return;
+  // A check can start before the user opens /watch and resolve after. Defer
+  // without marking anything as attempted, so the next check resumes normally.
+  if (isPlaybackPath()) return;
   stopped = true;
 
   const now = Date.now();
@@ -207,6 +223,10 @@ async function forceUpdate(targetVersion: string): Promise<void> {
  */
 async function checkVersion(): Promise<void> {
   if (stopped || inFlight) return;
+
+  // Defer all polling while video is playing: no fetch, no reload. lastCheck is
+  // untouched so the first check after leaving /watch is not throttled away.
+  if (isPlaybackPath()) return;
 
   const now = Date.now();
   if (now - lastCheck < MIN_CHECK_GAP_MS) return;
@@ -269,6 +289,14 @@ export default function UpdateWatcher(): null {
      * from bouncing when the reload was already initiated by forceUpdate.
      */
     const onControllerChange = () => {
+      // Never yank a playing video out from under the user. Skip the reload and
+      // leave no reload record behind, so the update is picked up by the next
+      // check once the user is off /watch.
+      if (isPlaybackPath()) {
+        console.info("[update] service worker changed control — deferring on /watch");
+        return;
+      }
+
       const now = Date.now();
       const record = readRecord();
       const recent = record !== null && now - record.at < LOOP_WINDOW_MS;

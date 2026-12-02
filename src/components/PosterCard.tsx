@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { posterUrl, type PosterSize } from "../lib/tmdb";
+import { posterSrcSet, posterUrl, type PosterSize } from "../lib/tmdb";
 import type { MediaType } from "../types";
 
 export interface PosterCardProps {
@@ -19,6 +19,12 @@ export interface PosterCardProps {
   onClick?: () => void;
 }
 
+/**
+ * Layout hint for poster grids and rows: two-up on phones, four-up on tablets,
+ * capped at the desktop card width (~220px).
+ */
+const POSTER_SIZES = "(max-width: 640px) 40vw, (max-width: 1024px) 24vw, 220px";
+
 export default function PosterCard({
   type,
   tmdbId,
@@ -32,13 +38,22 @@ export default function PosterCard({
   onClick,
 }: PosterCardProps) {
   const src = posterUrl(posterPath, size);
+  const srcSet = posterSrcSet(posterPath);
   const href = to ?? `/title/${type}/${tmdbId}`;
   const line = subtitle ?? (year ?? "");
   const art = (
     <>
       <div className="poster-media">
         {src ? (
-          <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />
+          <img
+            src={src}
+            srcSet={srcSet}
+            sizes={POSTER_SIZES}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+          />
         ) : (
           <div className="poster-fallback">{title}</div>
         )}

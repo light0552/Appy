@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Player from "../components/Player";
 import ServerChips from "../components/ServerChips";
@@ -6,10 +13,17 @@ import Sheet from "../components/Sheet";
 import {
   availableProviders,
   DEFAULT_PROVIDER_ID,
+  PLAYABLE_PROVIDER_IDS,
   preferredUrl,
+  providerById,
   PROVIDER_PREFS_VERSION,
   type ProviderOption,
 } from "../lib/providers";
+import {
+  markProviderFailed,
+  resolveInitialProviderId,
+  writeDeviceDefault,
+} from "../lib/providerHealth";
 import { getSeason, getTitle, posterUrl } from "../lib/tmdb";
 import { useSession } from "../lib/session";
 import { historyKey } from "../lib/store";
@@ -23,22 +37,57 @@ import type {
 import "../styles/player.css";
 
 /**
- * DNS + TLS + headers only, not video readiness (BUILD.md §8). Used purely as
- * a tiebreaker among the first three servers, in the background.
+ * Lightweight network reachability, not video readiness. A HEAD request in
+ * no-cors mode resolves as an opaque response for any answer (including 405),
+ * so `true` only means the host was reachable — never that it can play.
+ * `false` is reserved for a rejected request or the 2.5s timeout.
+ *
+ * This is deliberately called only after the player watchdog fires, never on
+ * mount: Watch must not GET provider pages while a title is opening.
  */
-async function probe(url: string, timeout = 2500): Promise<number> {
-  const t0 = performance.now();
+const REACHABILITY_TIMEOUT_MS = 2500;
+
+/**
+ * `true` = reachable, `false` = definitively rejected/timed out, `null` =
+ * inconclusive (the check itself could not run). Callers must treat `null` as
+ * "don't know": no auto-switch and no "isn't reachable" copy.
+ *
+ * A manual AbortController + timeout is used instead of `AbortSignal.timeout`,
+ * which is missing from older Android WebViews and Samsung Internet.
+ */
+async function isReachable(url: string): Promise<boolean | null> {
   try {
-    await fetch(url, {
-      mode: "no-cors",
-      cache: "reload",
-      signal: AbortSignal.timeout(timeout),
-    });
-    return performance.now() - t0;
+    if (typeof fetch !== "function") return null;
+    const controller = new AbortController();
+    const timer = window.setTimeout(
+      () => controller.abort(),
+      REACHABILITY_TIMEOUT_MS,
+    );
+    try {
+      await fetch(url, {
+        method: "HEAD",
+        mode: "no-cors",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      return true;
+    } catch {
+      // A rejected request or our own 2.5s abort: definitively unreachable.
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
   } catch {
-    return Infinity;
+    // No AbortController / no timer support: the check is inconclusive.
+    return null;
   }
 }
+
+/** How long the soft (frame-loaded) watchdog bar stays up before auto-dismiss. */
+const SOFT_WATCHDOG_DISMISS_MS = 10_000;
+
+/** Switching away this soon after a playback mount is a failure signal. */
+const FAILED_START_WINDOW_MS = 60_000;
 
 function positiveInt(raw: string | null, fallback: number): number {
   const parsed = Number.parseInt(raw ?? "", 10);
@@ -318,6 +367,9 @@ export default function Watch() {
    * selection is kept alongside the title key it belongs to.
    */
   const titleKey = `${type ?? "movie"}:${tmdbId}`;
+  /** Identity of one playback session: title + episode (provider changes remount via playToken). */
+  const playbackKey = `${titleKey}:${season ?? "m"}:${episode ?? "m"}`;
+
   const storedTitleProvider = useMemo(
     () => (type && validId ? readTitleProvider(type, tmdbId) : null),
     [type, validId, tmdbId],
@@ -332,12 +384,41 @@ export default function Watch() {
   // Precedence: this title's own server, then the household default. A saved
   // server from before a provider-list change is ignored until the migration
   // below writes the new default once; after that a deliberate choice counts.
-  const savedProviderId =
-    titleProvider ??
-    (providerPrefsVersion >= PROVIDER_PREFS_VERSION
+  const householdProviderId =
+    providerPrefsVersion >= PROVIDER_PREFS_VERSION
       ? session.state.prefs.preferredProvider
-      : undefined);
-  const preferred = preferredUrl(mediaRef, savedProviderId);
+      : undefined;
+  const savedProviderId = titleProvider ?? householdProviderId;
+
+  /**
+   * Freezes the provider chosen for a playback session. Once the Player has
+   * mounted with an id, a late re-resolution (TMDB detail supplying imdbId and
+   * unlocking vidfast/vidsrc options) must not silently remount the iframe to a
+   * different provider. Explicit actions set the new id; a title/episode change
+   * changes the key and lets a fresh session resolve.
+   */
+  const providerFreezeRef = useRef<{ key: string; id: string } | null>(null);
+
+  /**
+   * Initial provider for this mount. Device health is applied only here, never
+   * written back: resolution is session-scoped, real votes happen on explicit
+   * switches and confirmed fallbacks.
+   */
+  const initialProvider = useMemo(() => {
+    const frozen = providerFreezeRef.current;
+    if (frozen && frozen.key === playbackKey) {
+      return { id: frozen.id, downgradedFrom: null as string | null };
+    }
+    if (providerChoice && providerChoice.key === titleKey) {
+      return { id: providerChoice.id, downgradedFrom: null as string | null };
+    }
+    return resolveInitialProviderId(
+      savedProviderId,
+      options.map((option) => ({ id: option.provider.id })),
+    );
+  }, [playbackKey, providerChoice, titleKey, savedProviderId, options]);
+
+  const preferred = preferredUrl(mediaRef, initialProvider.id ?? undefined);
 
   const setPrefs = session.setPrefs;
   useEffect(() => {
@@ -348,8 +429,6 @@ export default function Watch() {
     });
   }, [providerPrefsVersion, setPrefs]);
 
-  const [probeWinner, setProbeWinner] = useState<string | null>(null);
-  const interactedRef = useRef(false);
   const recordedRef = useRef<string | null>(null);
   /**
    * Bumped on every deliberate fresh request (server switch, next server, or
@@ -358,6 +437,32 @@ export default function Watch() {
    */
   const [playToken, setPlayToken] = useState(0);
   const [showWatchdog, setShowWatchdog] = useState(false);
+  /** Soft bar (frame committed, stall is internal) vs hard failure bar. */
+  const [watchdogSoft, setWatchdogSoft] = useState(false);
+  /** Result copy for the watchdog's post-timeout reachability check. */
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  /** Guards against overlapping HEAD checks; epoch invalidates stale ones. */
+  const fallbackInFlightRef = useRef(false);
+  const fallbackEpochRef = useRef(0);
+  /** True once the provider document committed for the current frame. */
+  const frameLoadedRef = useRef(false);
+  /** Auto-dismiss timer for the soft watchdog bar. */
+  const softDismissTimerRef = useRef<number | undefined>(undefined);
+  /** One-time device-health downgrade explanation for this playback session. */
+  const downgradeNoticeRef = useRef<{ key: string; text: string } | null>(null);
+  /** When the current iframe mounted; a switch inside 60s is a failure signal. */
+  const mountTimeRef = useRef(Date.now());
+
+  const clearSoftDismiss = useCallback(() => {
+    if (softDismissTimerRef.current !== undefined) {
+      window.clearTimeout(softDismissTimerRef.current);
+      softDismissTimerRef.current = undefined;
+    }
+  }, []);
+
+  const handleFrameLoad = useCallback(() => {
+    frameLoadedRef.current = true;
+  }, []);
 
   /* ---------------------------------------------------------------- */
   /* Seasons & episodes panel                                          */
@@ -445,46 +550,77 @@ export default function Watch() {
     };
   }, [seasonsOpen, type, tmdbId, validId, panelSeason]);
 
-  // A new title/episode starts with a fresh watchdog and probe state.
+  // A new title/episode starts with a fresh watchdog and no in-flight
+  // reachability check. Bumping the epoch makes any check from the previous
+  // title/episode complete into a no-op.
   useEffect(() => {
     setShowWatchdog(false);
-    setProbeWinner(null);
-    interactedRef.current = false;
-  }, [type, tmdbId, season, episode]);
-
-  // Background reachability check. It never delays the first iframe — the first
-  // server paints immediately and this may only swap it before the user
-  // interacts. Registry order is playability order (harness-verified 2026-10-22:
-  // only VidLink actually plays), so raw latency may not demote the first server.
-  // A swap happens only when the first server does not answer at all.
-  useEffect(() => {
-    if (preferred || options.length < 2) return;
-    let cancelled = false;
-
-    const candidates = options.slice(0, 3);
-    void Promise.all(candidates.map((option) => probe(option.url))).then((times) => {
-      if (cancelled || interactedRef.current) return;
-      if (Number.isFinite(times[0])) return;
-      let best = -1;
-      for (let i = 1; i < times.length; i += 1) {
-        if (Number.isFinite(times[i]) && (best === -1 || times[i] < times[best])) best = i;
-      }
-      if (best === -1) return;
-      setProbeWinner(candidates[best].provider.id);
-    });
+    setWatchdogSoft(false);
+    setFallbackNotice(null);
+    fallbackInFlightRef.current = false;
+    fallbackEpochRef.current += 1;
+    clearSoftDismiss();
+    downgradeNoticeRef.current = null;
 
     return () => {
-      cancelled = true;
+      fallbackInFlightRef.current = false;
+      fallbackEpochRef.current += 1;
     };
-  }, [options, preferred]);
+  }, [type, tmdbId, season, episode, clearSoftDismiss]);
+
+  /** Invalidate pending fallback work after any manual playback action. */
+  const resetFallbackAttempt = useCallback(() => {
+    fallbackInFlightRef.current = false;
+    fallbackEpochRef.current += 1;
+    setFallbackNotice(null);
+    clearSoftDismiss();
+    downgradeNoticeRef.current = null;
+  }, [clearSoftDismiss]);
 
   const currentOption: ProviderOption | undefined = useMemo(() => {
     if (preferred) return options.find((option) => option.url === preferred);
-    if (probeWinner) return options.find((option) => option.provider.id === probeWinner);
     return options[0];
-  }, [options, preferred, probeWinner]);
+  }, [options, preferred]);
 
   const url = currentOption?.url;
+
+  // Freeze the id the Player is actually about to mount with. Later
+  // re-resolutions (imdbId arriving with the TMDB detail) read this and keep
+  // the same iframe document instead of silently flipping providers.
+  useLayoutEffect(() => {
+    if (!url) return;
+    const id = currentOption?.provider.id;
+    if (!id) return;
+    const frozen = providerFreezeRef.current;
+    if (!frozen || frozen.key !== playbackKey || frozen.id !== id) {
+      providerFreezeRef.current = { key: playbackKey, id };
+    }
+  }, [playbackKey, url, currentOption?.provider.id]);
+
+  // Reset the 60s "failed to start" clock whenever the iframe is remounted.
+  useLayoutEffect(() => {
+    mountTimeRef.current = Date.now();
+  }, [type, tmdbId, season, episode, playToken]);
+
+  // The frame-load signal is per mount: a remounted iframe is unloaded again
+  // until its own onLoad fires. A layout effect avoids racing a fast cached load.
+  useLayoutEffect(() => {
+    frameLoadedRef.current = false;
+  }, [type, tmdbId, season, episode, playToken]);
+
+  // A device-health downgrade is explained once per playback session. It is
+  // never written to the per-title memory: the downgrade is not a choice.
+  useEffect(() => {
+    const fromId = initialProvider.downgradedFrom;
+    const toId = initialProvider.id;
+    if (!fromId || !toId) return;
+    const fromName = providerById(fromId)?.name ?? fromId;
+    const toName = providerById(toId)?.name ?? toId;
+    const text = `${fromName} failed on this device recently, so ${toName} is being used. Switch back any time.`;
+    downgradeNoticeRef.current = { key: playbackKey, text };
+    setFallbackNotice(text);
+  }, [initialProvider, playbackKey]);
+
   const poster = detail ? posterUrl(detail.posterPath, "w185") : null;
 
   const isEpisode = type === "tv" && season !== undefined && episode !== undefined;
@@ -505,16 +641,147 @@ export default function Watch() {
   /* Actions                                                           */
   /* ---------------------------------------------------------------- */
 
-  const handleTimeout = useCallback(() => setShowWatchdog(true), []);
+  /**
+   * Slower devices (coarse pointer) and constrained networks (Save-Data, 2G/3G)
+   * get a longer grace window before the watchdog speaks up. Computed once per
+   * mount and defensively: `navigator.connection` is not universally available.
+   */
+  const playerTimeoutMs = useMemo(() => {
+    try {
+      const connection =
+        typeof navigator !== "undefined"
+          ? (navigator as Navigator & {
+              connection?: { saveData?: boolean; effectiveType?: string };
+            }).connection
+          : undefined;
+      const slowNetwork =
+        connection?.saveData === true ||
+        connection?.effectiveType === "slow-2g" ||
+        connection?.effectiveType === "2g" ||
+        connection?.effectiveType === "3g";
+      const coarsePointer =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches;
+      return slowNetwork || coarsePointer ? 12000 : 8000;
+    } catch {
+      return 8000;
+    }
+  }, []);
+
+  /** Identity of the playback session an async fallback check belongs to. */
+  const playbackKeyRef = useRef(playbackKey);
+  playbackKeyRef.current = playbackKey;
+
+  // The soft bar is purely informational: it must never trigger a probe or a
+  // remount, and it disappears on its own so it cannot become permanent chrome.
+  useEffect(() => clearSoftDismiss, [clearSoftDismiss]);
+
+  const handleTimeout = useCallback(() => {
+    clearSoftDismiss();
+    setShowWatchdog(true);
+
+    // The provider document committed, so the stall is internal (waiting for a
+    // tap, decoding, buffering). A remount would throw away a healthy player:
+    // soft copy only, no reachability check, no auto-switch.
+    if (frameLoadedRef.current) {
+      setWatchdogSoft(true);
+      setFallbackNotice(null);
+      softDismissTimerRef.current = window.setTimeout(() => {
+        softDismissTimerRef.current = undefined;
+        setShowWatchdog(false);
+      }, SOFT_WATCHDOG_DISMISS_MS);
+      return;
+    }
+
+    setWatchdogSoft(false);
+    // A device-health downgrade stays explained on the first hard timeout;
+    // fresh reachability results below supersede it.
+    setFallbackNotice(
+      downgradeNoticeRef.current && downgradeNoticeRef.current.key === playbackKey
+        ? downgradeNoticeRef.current.text
+        : null,
+    );
+
+    const active = currentOption;
+    if (!active || fallbackInFlightRef.current) return;
+
+    // One check at a time. The epoch invalidates this run if the title,
+    // episode, or a manual action changes before it finishes.
+    fallbackInFlightRef.current = true;
+    const epoch = fallbackEpochRef.current + 1;
+    fallbackEpochRef.current = epoch;
+    const contextKey = playbackKeyRef.current;
+    const fromId = active.provider.id;
+    const fromName = active.provider.name;
+    const activeUrl = active.url;
+
+    void (async () => {
+      const stale = () =>
+        epoch !== fallbackEpochRef.current ||
+        contextKey !== playbackKeyRef.current;
+
+      try {
+        // A reachable current provider means the stall is inside the player
+        // (or the user simply has not pressed play): never auto-switch then.
+        // `null` is inconclusive: also no switch and no failure copy.
+        const activeReachable = await isReachable(activeUrl);
+        if (stale() || activeReachable !== false) return;
+
+        const alternatives = options.filter(
+          (option) =>
+            option.provider.id !== fromId &&
+            PLAYABLE_PROVIDER_IDS.has(option.provider.id) &&
+            option.url !== activeUrl,
+        );
+
+        let backupInconclusive = false;
+        for (const alternative of alternatives) {
+          const reachable = await isReachable(alternative.url);
+          if (stale()) return;
+          if (reachable !== true) {
+            if (reachable === null) backupInconclusive = true;
+            continue;
+          }
+
+          // A confirmed automatic fallback is a real device-health signal:
+          // the old provider failed to start, the new one answered.
+          markProviderFailed(fromId);
+          writeDeviceDefault(alternative.provider.id);
+          providerFreezeRef.current = { key: contextKey, id: alternative.provider.id };
+          downgradeNoticeRef.current = null;
+
+          // Deliberately no rememberTitleProvider(): an automatic network
+          // fallback is not this title's remembered server.
+          setProviderChoice({ key: titleKey, id: alternative.provider.id });
+          setPlayToken((value) => value + 1);
+          setFallbackNotice(
+            `${fromName} didn’t respond on this network, so ${alternative.provider.name} was tried instead.`,
+          );
+          return;
+        }
+
+        setFallbackNotice(
+          backupInconclusive
+            ? `${fromName} isn’t reachable on this network, and no backup server could be confirmed. Try another server or open this one in a new tab.`
+            : `${fromName} isn’t reachable on this network, and no backup server answered. Try another server or open this one in a new tab.`,
+        );
+      } finally {
+        if (epoch === fallbackEpochRef.current) fallbackInFlightRef.current = false;
+      }
+    })();
+  }, [clearSoftDismiss, currentOption, options, playbackKey, titleKey]);
 
   // Providers fire popunders ~1s after the tap (cross-origin — the parent can't
   // stop them). When the user closes the ad tab and returns, a stale "Not
   // playing" bar over a working player is worse than no bar: hide it on return
-  // to the foreground. Player's fresh 6s grace timer re-shows it only if the
-  // player is genuinely still stuck.
+  // to the foreground. A frame that never loaded is the true-failure path and
+  // must keep the bar up (the watchdog is one-shot per src).
   useEffect(() => {
     const handleReturnToForeground = () => {
-      if (document.visibilityState === "visible") setShowWatchdog(false);
+      if (document.visibilityState === "visible" && frameLoadedRef.current) {
+        setShowWatchdog(false);
+      }
     };
     document.addEventListener("visibilitychange", handleReturnToForeground);
     window.addEventListener("focus", handleReturnToForeground);
@@ -526,12 +793,25 @@ export default function Watch() {
 
   const onSelectServer = useCallback(
     (id: string) => {
-      interactedRef.current = true;
       setShowWatchdog(false);
-      setProbeWinner(null);
+      resetFallbackAttempt();
       // Always a fresh document, even when re-tapping the active chip: that is
       // the "start this stream over" gesture.
       setPlayToken((value) => value + 1);
+
+      const previousId = currentOption?.provider.id;
+      if (
+        previousId &&
+        previousId !== id &&
+        Date.now() - mountTimeRef.current < FAILED_START_WINDOW_MS
+      ) {
+        // Switching away moments after the mount is a failure signal.
+        markProviderFailed(previousId);
+      }
+      // A deliberate tap is this device's vote of confidence.
+      writeDeviceDefault(id);
+      providerFreezeRef.current = { key: playbackKey, id };
+
       // Remembered for THIS title only (local, never a synced profile pref):
       // another title keeps the household default.
       if (type && validId) {
@@ -539,30 +819,75 @@ export default function Watch() {
         rememberTitleProvider(type, tmdbId, id);
       }
     },
-    [type, validId, tmdbId, titleKey],
+    [
+      currentOption,
+      playbackKey,
+      type,
+      validId,
+      tmdbId,
+      titleKey,
+      resetFallbackAttempt,
+    ],
   );
 
-  /** Cycles to the next available server in registry order, wrapping around. */
+  /**
+   * Cycles to the next server, playable-first. Known-dead providers are still
+   * manually tappable, but the cycle must not walk into them while a playable
+   * alternative exists. Falls back to the old registry order only when no
+   * other playable option exists.
+   */
   const advanceServer = useCallback(() => {
-    interactedRef.current = true;
     setShowWatchdog(false);
-    setProbeWinner(null);
+    resetFallbackAttempt();
     setPlayToken((value) => value + 1);
     if (options.length < 2) return;
-    const index = options.findIndex(
-      (option) => option.provider.id === currentOption?.provider.id,
-    );
-    const next = options[(index + 1) % options.length];
+
+    const currentId = currentOption?.provider.id;
+    const index = options.findIndex((option) => option.provider.id === currentId);
+    const start = index >= 0 ? index : 0;
+
+    let next: ProviderOption | undefined;
+    for (let step = 1; step <= options.length; step += 1) {
+      const candidate = options[(start + step) % options.length];
+      if (
+        PLAYABLE_PROVIDER_IDS.has(candidate.provider.id) &&
+        candidate.provider.id !== currentId
+      ) {
+        next = candidate;
+        break;
+      }
+    }
+    if (!next) next = options[(start + 1) % options.length];
+
+    // Device health is deliberately untouched here: "wrong cut?" is not proof
+    // that the current server failed. The freeze still follows the new choice.
+    providerFreezeRef.current = { key: playbackKey, id: next.provider.id };
+
     if (type && validId) {
       setProviderChoice({ key: titleKey, id: next.provider.id });
       rememberTitleProvider(type, tmdbId, next.provider.id);
     }
-  }, [currentOption, options, type, validId, tmdbId, titleKey]);
+  }, [
+    currentOption,
+    options,
+    playbackKey,
+    type,
+    validId,
+    tmdbId,
+    titleKey,
+    resetFallbackAttempt,
+  ]);
 
   const reloadStream = useCallback(() => {
     setShowWatchdog(false);
+    resetFallbackAttempt();
+    // Reloading keeps the current provider: re-freeze it so a late resolution
+    // cannot turn an explicit reload into a silent provider switch.
+    providerFreezeRef.current = currentOption
+      ? { key: playbackKey, id: currentOption.provider.id }
+      : null;
     setPlayToken((value) => value + 1);
-  }, []);
+  }, [currentOption, playbackKey, resetFallbackAttempt]);
 
   /** Jump to an episode from the panel; also closes it. */
   const goToEpisode = useCallback(
@@ -688,7 +1013,9 @@ export default function Watch() {
             url={url}
             nonce={playToken}
             title={frameTitle}
+            timeoutMs={playerTimeoutMs}
             onTimeout={handleTimeout}
+            onFrameLoad={handleFrameLoad}
           />
         ) : (
           <div className="watch-empty">
@@ -746,19 +1073,47 @@ export default function Watch() {
               <div className="watchdog-copy">
                 <span className="watchdog-kicker">Stream not starting?</span>
                 <span className="watchdog-text">
-                  {currentOption ? `${currentOption.provider.name} is taking a while. ` : ""}
-                  Try another server — you&rsquo;ll stay on this episode.
+                  {watchdogSoft ? (
+                    <>
+                      Press play if the player is waiting; on a slow connection
+                      lower the quality in the player&rsquo;s settings menu.
+                    </>
+                  ) : (
+                    fallbackNotice ?? (
+                      <>
+                        {currentOption
+                          ? `${currentOption.provider.name} is taking a while. `
+                          : ""}
+                        If the player is waiting, press play. On a slow connection,
+                        drop the quality in the player&rsquo;s own settings menu.
+                        Otherwise try another server — you&rsquo;ll stay on this
+                        episode.
+                      </>
+                    )
+                  )}
                 </span>
               </div>
               <div className="watchdog-actions">
+                {!watchdogSoft && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary watchdog-switch"
+                    onClick={options.length > 1 ? advanceServer : reloadStream}
+                    disabled={options.length === 0}
+                  >
+                    {SwapIcon}
+                    {options.length > 1 ? "Switch server" : "Reload stream"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary watchdog-switch"
-                  onClick={options.length > 1 ? advanceServer : reloadStream}
-                  disabled={options.length === 0}
+                  className="btn btn-sm btn-secondary watchdog-open"
+                  onClick={() => {
+                    if (url) window.open(url, "_blank", "noopener,noreferrer");
+                  }}
+                  disabled={!url}
                 >
-                  {SwapIcon}
-                  {options.length > 1 ? "Switch server" : "Reload stream"}
+                  Open in new tab
                 </button>
                 <button
                   type="button"

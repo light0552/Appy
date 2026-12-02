@@ -22,7 +22,7 @@ sync. Built with Vite 5 + React 18 + TypeScript + react-router-dom v6.
 - Do **not** re-research providers — BUILD.md §3 is verified.
 - **Ask before any Netlify deploy.** Local test first.
 - **No Git push** until the user approves the local test.
-- All subagent work uses model **`opencode/mimo-v2.6-flash-free`** (MiMo).
+- All subagent work uses model **`opencode-go/deepseek-v4.1-flash`** (DeepSeek V4.1 Flash) — user hard rule, 2026-12-03.
 - App display name is **Lighthook** (manifest, IndexedDB name, Blobs store `lighthook`).
 - Delete profile = truly gone. Hard cap 10 profiles.
 - Prefer **subagents** for implementation work. Keep this file updated for handoff.
@@ -149,6 +149,58 @@ Walks the real app → picks profile "Sam" → opens The Matrix (`/title/movie/6
 Chrome path: `C:\Program Files\Google\Chrome\Application\chrome.exe`
 
 ---
+
+### Mobile & playback hardening (2026-12-03, all subagent work, all verified)
+
+Symptom: desktop fine; one Android phone lagged/buffered badly, another got
+ERR_CONNECTION_RESET (later self-resolved — network-side, as diagnosed).
+
+**Playback / bandwidth (the stream owns the pipe on /watch):**
+- Mount-time provider GET probes deleted; reachability is now a HEAD-only check
+  that runs after the watchdog fires, never at start. Old-WebView-safe
+  (manual AbortController); inconclusive never auto-switches.
+- Watchdog: frame-load gated (`onLoad` on the iframe) — loaded player gets a
+  soft auto-dismissing "press play / lower quality" hint; frame that never
+  loaded gets the hard bar + playable auto-fallback (vidspark↔vidlink only)
+  + "Open in new tab". One-shot latch per src.
+- Per-device provider health (new `src/lib/providerHealth.ts`): a provider
+  that fails on this device is marked failed for 24h; the device remembers
+  its last good server; manual switches write the device default. Resolution:
+  frozen-session id → in-session choice → title memory/household default,
+  filtered by the failure map; the late-imdbId silent remount is frozen out.
+- `advanceServer` walks playable providers first (never VidFast/Videasy).
+- PWA relaunch: manifest `launch_handler` → `focus-existing` (relaunching the
+  installed app no longer navigates the live window to `/`, killing /watch).
+- UpdateWatcher fully defers on /watch — no version polls, no mid-movie reload.
+- Sync: 60s pulls paused and watchlist/history push debounce 20s on /watch
+  (prefs pushes keep the 2s fast path); hidden-tab flush skipped there.
+  SessionGuard keeps its original 15s probe + immediate kick (deliberate: the
+  kick is the admin's stop button; ~300B/15s is nothing vs a stream).
+
+**Mobile rendering:**
+- All `backdrop-filter` blur disabled on phones/coarse-pointer (incl. over
+  the live video: player chrome, sheets); stage gradients over video hidden
+  on mobile; body SVG-noise layer, drifting hero beams and poster blow-up
+  blurs removed on mobile; every page got the same pass. Desktop untouched.
+- `.app:has(.watch)` → `.app--watch` class (no `:has` dependency); watch shell
+  uses stable `100vh→100svh`; `100vh` fallbacks before every `100dvh`.
+
+**Assets:**
+- Poster srcSet (w185/342/500) + hero backdrop srcSet (w780/1280).
+- SW precache: 512px icons excluded via globIgnores (~1.18 MiB → 811 KiB);
+  TMDB API route → StaleWhileRevalidate (cached catalogue paints instantly);
+  dead provider runtime-caching rules deleted (a SW cannot control a
+  cross-origin iframe).
+- index.html: preconnect/dns-prefetch to vidspark+vidlink; Bricolage preload
+  dropped (font-display: swap). netlify.toml: immutable cache for
+  /icons/*, /fonts/*, /brand/*.
+
+**Verified:** `tsc --noEmit` clean; build 341.15 kB JS (99.60 gzip) /
+198.88 kB CSS (32.02 gzip), precache 13 entries / 811 KiB; `recode-smoke`
+31/31 and `features` 42/42 against `netlify dev` :8888 (incl. "a kick stops
+a movie mid-watch"). preview.mjs's auth-dependent checks fail by design on a
+functionless vite preview — documented in scripts/qa/README.md; not a
+regression. **Not pushed, not deployed** — awaiting user approval.
 
 ## 3. Completed work (all by subagents, all verified by me)
 

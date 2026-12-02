@@ -6,8 +6,6 @@ import { VitePWA } from "vite-plugin-pwa";
 // needs from the Node runtime are declared locally instead of pulling a dep.
 declare const process: { env: Record<string, string | undefined> };
 
-const PROVIDER_HOSTS = String.raw`vidlink\.pro|vidsrc\.to|vidfast\.vc|player\.videasy\.to`;
-
 /**
  * Identity of the bundle produced by this build. Netlify exposes the deployed
  * commit as COMMIT_REF, which makes the value stable across repeated builds of
@@ -54,6 +52,11 @@ export default defineConfig({
         // Covers the app bundle plus everything copied from public/ (manifest,
         // favicon, the full icon set), so the installed shell boots offline.
         globPatterns: ["**/*.{js,css,html,png,svg,webmanifest,ico,woff2,jpg,jpeg,webp}"],
+        // The two 512px PNGs are install-time only: the manifest needs them to
+        // satisfy the maskable/any icon requirement, but a phone never renders
+        // them while browsing, so they stay out of the precache (~411KB saved).
+        // 192, apple-touch-icon and favicon remain precached for the shell.
+        globIgnores: ["**/icons/icon-512.png", "**/icons/maskable-512.png"],
         navigateFallback: "/index.html",
         // Never answer an API call or a Netlify function with the SPA shell.
         // (Also covers the bare "/api" and "/.netlify" paths, no trailing slash.)
@@ -78,58 +81,22 @@ export default defineConfig({
               cacheableResponse: { statuses: [0, 200] },
             },
           },
+          // Catalogue data first: a cached response paints the Home rows and
+          // detail pages immediately while the revalidation runs in the
+          // background, so a repeat visit never waits on TMDB.
           {
             urlPattern: /^https:\/\/api\.themoviedb\.org\/.*/i,
-            handler: "NetworkFirst",
+            handler: "StaleWhileRevalidate",
             options: {
               cacheName: "tmdb-api",
-              networkTimeoutSeconds: 6,
               expiration: { maxEntries: 100, maxAgeSeconds: 60 * 60 * 6 },
               cacheableResponse: { statuses: [200] },
             },
           },
-          // Provider player chrome: styles and images only. Deliberately
-          // extension-anchored so a frame DOCUMENT (no file extension) can never
-          // match, and stream manifests/segments (.m3u8, .ts, .m4s, .mp4, ...)
-          // are never requested from cache.
-          {
-            urlPattern: new RegExp(
-              String.raw`^https:\/\/(?:${PROVIDER_HOSTS})\/.*\.(?:css|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf)(?:[?#].*)?$`,
-              "i",
-            ),
-            handler: "CacheFirst",
-            options: {
-              cacheName: "provider-assets",
-              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          // Provider player bundles: revalidate, so a rotated build is picked up
-          // on the next load instead of pinning a stale player.
-          {
-            urlPattern: new RegExp(
-              String.raw`^https:\/\/(?:${PROVIDER_HOSTS})\/.*\.(?:js|mjs)(?:[?#].*)?$`,
-              "i",
-            ),
-            handler: "NetworkFirst",
-            options: {
-              cacheName: "provider-scripts",
-              networkTimeoutSeconds: 4,
-              expiration: { maxEntries: 24, maxAgeSeconds: 60 * 60 * 24 },
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-          // Everything else on a provider origin — the embed document, its XHR,
-          // the stream manifest and the segments themselves — stays network-only.
-          // Ordered last so the two rules above win the assets they own, and no
-          // playable/page request is ever stored or replayed from cache.
-          {
-            urlPattern: new RegExp(
-              String.raw`^https:\/\/(?:${PROVIDER_HOSTS})\/`,
-              "i",
-            ),
-            handler: "NetworkOnly",
-          },
+          // Provider playback is deliberately NOT handled here. The player runs
+          // inside a cross-origin iframe, and this service worker never sees
+          // (let alone controls) requests made by a frame on another origin —
+          // so playback, its manifests and its segments stay direct/network-only.
         ],
       },
       devOptions: { enabled: false },

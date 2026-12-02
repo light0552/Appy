@@ -60,10 +60,10 @@ export default function App() {
   const location = useLocation();
   const { activeProfile, syncStatus } = useSession();
 
+  const isWatch = location.pathname.startsWith("/watch");
   const showTabs =
     Boolean(activeProfile) && ["/", "/search", "/library"].includes(location.pathname);
-  const showNotice =
-    location.pathname !== "/admin" && !location.pathname.startsWith("/watch");
+  const showNotice = location.pathname !== "/admin" && !isWatch;
 
   const banner =
     activeProfile && syncStatus.error
@@ -71,7 +71,7 @@ export default function App() {
       : null;
 
   return (
-    <div className="app">
+    <div className={`app${isWatch ? " app--watch" : ""}`}>
       <ThemeSync />
       <ScrollToTop />
       <UpdateWatcher />

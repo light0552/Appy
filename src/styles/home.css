@@ -815,3 +815,46 @@
     transform: rotate(45deg) translate(1px, -1px);
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   Phones and touch tablets rebuild a blurred backdrop on every frame,
+   and the hero's ambient shaft is a full-screen filtered layer under a
+   24s loop. Backgrounds, borders, the skeleton shimmer and the short
+   one-shot entrance animations all stay exactly as they are.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  /* The sticky glass header and the two glass hero chips. Their fills
+     already carry the design; the blur is pure compositing cost. */
+  .home-header,
+  .home .hero .cluster.hero-actions .btn {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Without the blur the bar needs a denser body so the wordmark, the
+     greeting and the profile chip stay legible over scrolling art. */
+  .home-header {
+    background-color: color-mix(in srgb, var(--bg) 96%, transparent);
+  }
+
+  /* Poster-as-backdrop fallback: blow-up + 26px blur across the whole
+     hero. Keep the art crisp and unscaled instead. */
+  .hero-img--poster {
+    filter: none;
+    transform: none;
+  }
+
+  /* The drifting light shaft: a 30px-blurred, 125vmax layer. The scrim
+     underneath already carries the mood. */
+  .hero-beam {
+    display: none;
+    animation: none;
+  }
+
+  /* Decorative bob on the empty-state stamp — not a loading cue. */
+  .home-empty__icon {
+    animation: none;
+  }
+}

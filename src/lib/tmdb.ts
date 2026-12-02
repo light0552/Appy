@@ -339,3 +339,24 @@ export function backdropUrl(
 export function profileUrl(path: string | null | undefined): string | undefined {
   return path ? `https://image.tmdb.org/t/p/w185${path}` : undefined;
 }
+
+/**
+ * Responsive candidates for a poster. Browsers pick the smallest file that
+ * still covers the rendered slot, so a phone in a two-up grid downloads a
+ * ~30KB w185 instead of the ~60KB w342 it would otherwise get.
+ */
+export function posterSrcSet(path: string | null | undefined): string | undefined {
+  if (!path) return undefined;
+  return [
+    `${posterUrl(path, "w185")} 185w`,
+    `${posterUrl(path, "w342")} 342w`,
+    `${posterUrl(path, "w500")} 500w`,
+  ].join(", ");
+}
+
+/** Responsive candidates for a full-bleed hero backdrop. */
+export function backdropSrcSet(path: string | null | undefined): string | undefined {
+  if (!path) return undefined;
+  return [`${backdropUrl(path, "w780")} 780w`, `${backdropUrl(path, "w1280")} 1280w`].join(", ");
+}
+

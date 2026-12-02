@@ -1438,3 +1438,49 @@
     height: 76px;
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   The print pays for three expensive passes: a blurred fixed back coin,
+   a 46px light shaft, and a blurred blow-up of the poster. All three go
+   flat here; the scrim and the frame's own art still carry the print.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .title-page .title-back,
+  .sheet.sheet.title-season-sheet {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* The coin floats over the print, so it needs a denser brass body once
+     the blur is gone. */
+  .title-page .title-back {
+    background-color: color-mix(in srgb, var(--bg) 92%, transparent);
+  }
+
+  /* Poster-as-backdrop: keep the art crisp and unscaled rather than
+     filtering the whole hero at 22px. */
+  .title-hero--poster .title-hero__art img {
+    filter: none;
+    transform: none;
+  }
+
+  /* The 46px shaft down the right of the frame. */
+  .title-hero__beam {
+    display: none;
+    animation: none;
+  }
+
+  /* The oversized title's 42px drop shadow is a full-glyph filter pass;
+     the scrim already separates it from the art. */
+  .title-body .title-heading {
+    filter: none;
+  }
+
+  /* Give engines without dvh a plain viewport cap on the season sheet. */
+  .sheet.sheet.title-season-sheet {
+    max-height: min(86vh, 760px);
+    max-height: min(86dvh, 760px);
+  }
+}

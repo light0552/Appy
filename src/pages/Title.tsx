@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import Sheet from "../components/Sheet";
-import { backdropUrl, getSeason, getTitle, posterUrl, profileUrl } from "../lib/tmdb";
+import { backdropSrcSet, backdropUrl, getSeason, getTitle, posterUrl, profileUrl } from "../lib/tmdb";
 import { useSession } from "../lib/session";
 import { liveHistory, mediaKey } from "../lib/store";
 import type { Media, MediaType, SeasonDetail, TitleDetail } from "../types";
@@ -381,6 +381,7 @@ export default function Title() {
   }
 
   const backdrop = backdropUrl(detail.backdropPath, "w1280");
+  const backdropSet = backdropSrcSet(detail.backdropPath);
   // No backdrop: fall back to the poster like Home's hero — blurred and let
   // the scrim carry the stage.
   const hero = backdrop ?? posterUrl(detail.posterPath, "w780");
@@ -471,7 +472,13 @@ export default function Title() {
         >
           {hero && (
             <div className="title-hero__art">
-              <img src={hero} alt="" decoding="async" />
+              <img
+                src={hero}
+                srcSet={backdrop ? backdropSet : undefined}
+                sizes={backdrop ? "100vw" : undefined}
+                alt=""
+                decoding="async"
+              />
             </div>
           )}
           <div className="title-hero__beam" aria-hidden="true" />

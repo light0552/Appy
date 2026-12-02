@@ -188,6 +188,16 @@ bundle, not just the dev server. It expects `dist/` to exist, spawns
 `vite preview` itself, and tears the server down in a `finally` block. It does
 not touch the dev server on port 5173.
 
+> **Auth-dependent checks need functions.** `vite preview` serves the static
+> build only — no Netlify Functions. Since screen auth moved server-side
+> (`9a35726`), passcode verification and admin login are impossible without
+> `/api/auth`, so the unlock, guarded-route, watch and admin-dashboard checks
+> in this suite FAIL against a bare preview even on a perfectly healthy
+> build. The artifact, HTTP, service-worker and SPA-fallback checks remain
+> valid. For the end-to-end auth path (unlock, kicks, admin), run
+> `recode-smoke.mjs`, `audit.mjs` or `features.mjs` against `netlify dev`
+> (`npm run dev:live`, port 8888) instead.
+
 ```powershell
 cd E:\OPENCODE\Appy
 npm run build

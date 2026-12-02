@@ -8,6 +8,20 @@ const SYNC_TIMEOUT_MS = 10_000;
 /** Persisted pending-push blob key in the local kv store. */
 const PENDING_KEY = "syncPending";
 
+/**
+ * /watch hands the connection to the provider's stream: while a title is
+ * playing, background pulls are paused and queued pushes wait longer (the
+ * queue is already crash-safe in the local store via persistPending).
+ * Everything resumes the moment the user leaves the player.
+ */
+function isPlaybackRoute(): boolean {
+  try {
+    return window.location.pathname.startsWith("/watch");
+  } catch {
+    return false;
+  }
+}
+
 export interface SyncStatus {
   online: boolean;
   syncing: boolean;
@@ -337,9 +351,14 @@ export function queuePush(state: ProfileState, includePrefs = false): void {
   });
   persistPending();
   if (pushTimer !== null) window.clearTimeout(pushTimer);
+  // On the player route the stream owns the pipe during its critical startup
+  // window, so watchlist/history pushes wait the longer debounce out. A
+  // prefs push is excepted: it is tiny, rare (the one-time provider
+  // migration), and callers like the QA migration check read it back from
+  // the server within seconds.
   pushTimer = window.setTimeout(() => {
     void flushPush();
-  }, 2000);
+  }, isPlaybackRoute() && !includePrefs ? 20_000 : 2_000);
 }
 
 let flushInFlight = false;
@@ -453,12 +472,16 @@ export function startSync(
 
   const onVisibility = () => {
     if (document.visibilityState === "visible") {
-      void pull();
+      // While a title is playing, skip the state pull (the stream owns the
+      // connection); queued edits still flush.
+      if (!isPlaybackRoute()) void pull();
       void flushPush();
     } else {
       // Leaving the page: push before the tab is frozen, and do it before the
-      // browser can discard the debounce timer.
-      void flushPush();
+      // browser can discard the debounce timer. On the player route the queue
+      // is already durable (persistPending) and drains via the 20s debounce,
+      // the next foreground flush, or `online` — the hidden tab stays quiet.
+      if (!isPlaybackRoute()) void flushPush();
     }
   };
   const onOnline = () => {
@@ -475,7 +498,8 @@ export function startSync(
   window.addEventListener("offline", onOffline);
 
   const interval = window.setInterval(() => {
-    if (document.visibilityState === "visible") void pull();
+    // No background pulls while a title is playing — the stream gets the pipe.
+    if (document.visibilityState === "visible" && !isPlaybackRoute()) void pull();
   }, 60_000);
 
   return () => {

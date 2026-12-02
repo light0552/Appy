@@ -1905,3 +1905,24 @@
     border-radius: 20px;
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   The gate card is a 24px glass panel over the vault lamp; it is the
+   only live backdrop in the room. Flatten it — the gradient foot is
+   already opaque and the radial wash keeps the warmth. The ledger and
+   registry cards use single elevation tokens and are left alone.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .admin-console {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* Keep the gate filling the screen on engines without dvh. */
+  .page.admin-page--login {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+}

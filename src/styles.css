@@ -262,6 +262,7 @@ ol {
 /* Shell ------------------------------------------------------------ */
 
 .app {
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -292,6 +293,7 @@ ol {
    LIGHTH00K wordmark fades up beneath it, and a single tag line. */
 
 .boot {
+  min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   place-items: center;
@@ -1866,5 +1868,61 @@ ol {
   .section-head button:hover,
   .title-more:hover {
     text-decoration: underline;
+  }
+}
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   Phones and touch tablets pay a compositing tax on every blurred
+   backdrop and every large filtered layer, which shows up as scroll
+   jank and dropped frames over live video. This final block (styles.css
+   loads last) trades the glass effect for flat translucent surfaces on
+   those devices only. Backgrounds, borders, shadows, loading spinners,
+   skeleton shimmer, and normal transitions are all left in place.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  /* Every backdrop blur becomes a full-frame backdrop rebuild. Kill all
+     of them; translucent fills and borders already carry the design. */
+  *,
+  *::before,
+  *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* The room keeps the warm radial ambience. The tiled SVG turbulence
+     noise and its soft-light blend layer are removed: both force a
+     full-viewport texture pass on every composite. */
+  body {
+    background:
+      radial-gradient(
+        105% 64% at 50% -12%,
+        color-mix(in srgb, var(--accent) 10%, transparent) 0%,
+        transparent 60%
+      ),
+      radial-gradient(52% 38% at 92% 4%, var(--glow-secondary) 0%, transparent 62%),
+      radial-gradient(
+        38% 30% at 0% 30%,
+        color-mix(in srgb, var(--accent) 4%, transparent) 0%,
+        transparent 66%
+      ),
+      var(--bg);
+    background-blend-mode: normal;
+  }
+
+  /* Large animated blurred light shafts are expensive to repaint while
+     the page scrolls. The scrims underneath already carry the mood. */
+  .hero-beam,
+  .title-hero__beam {
+    display: none;
+  }
+
+  /* Poster-as-backdrop fallbacks blow the art up and blur it. On these
+     devices keep the image crisp and unscaled instead. */
+  .hero-img--poster,
+  .title-hero--poster .title-hero__art img {
+    filter: none;
+    transform: none;
   }
 }

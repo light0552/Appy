@@ -13,6 +13,7 @@ import ProfileAvatar from "../components/ProfileAvatar";
 import PosterCard from "../components/PosterCard";
 import Row from "../components/Row";
 import {
+  backdropSrcSet,
   backdropUrl,
   getPopularMovies,
   getPopularTv,
@@ -228,6 +229,7 @@ function HomeHeader({
 function Hero({ media, playHref }: { media: Media; playHref: string }) {
   const session = useSession();
   const backdrop = backdropUrl(media.backdropPath, "w1280");
+  const backdropSet = backdropSrcSet(media.backdropPath);
   const poster = posterUrl(media.posterPath, "w780");
   const art = backdrop ?? poster;
 
@@ -248,6 +250,8 @@ function Hero({ media, playHref }: { media: Media; playHref: string }) {
           <img
             className={backdrop ? "hero-img" : "hero-img hero-img--poster"}
             src={art}
+            srcSet={backdrop ? backdropSet : undefined}
+            sizes={backdrop ? "100vw" : undefined}
             alt=""
             decoding="async"
           />

@@ -51,13 +51,22 @@
     <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
 
     <!-- Type: self-hosted, so the shelf keeps its voice offline --------- -->
-    <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Only the body face is preloaded; it carries the text that paints first.
+         Bricolage (77KB) is display-only and loads through CSS with
+         font-display: swap, so it stays off the critical path on slow links. -->
     <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
 
     <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
     <link rel="preconnect" href="https://api.themoviedb.org" crossorigin />
     <link rel="dns-prefetch" href="https://image.tmdb.org" />
     <link rel="dns-prefetch" href="https://api.themoviedb.org" />
+
+    <!-- Playback providers embedded as cross-origin iframes on /watch.
+         Warming DNS+TLS here saves a full handshake on mobile. -->
+    <link rel="preconnect" href="https://vidspark.to" crossorigin />
+    <link rel="preconnect" href="https://vidlink.pro" crossorigin />
+    <link rel="dns-prefetch" href="https://vidspark.to" />
+    <link rel="dns-prefetch" href="https://vidlink.pro" />
 
     <style>
       /* Paint the shell before the bundle and stylesheet arrive so a cold start

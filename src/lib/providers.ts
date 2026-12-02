@@ -104,6 +104,16 @@ export const PROVIDER_PREFS_VERSION = 2;
 export const DEFAULT_PROVIDER_ID = "vidspark";
 
 /**
+ * Harness-verified playable providers. Automatic fallback and the manual
+ * "next server" cycle only pick these. VidFast and Videasy are known-dead but
+ * stay client-visible as deliberate manual escape hatches; Vidsrc stays hidden.
+ */
+export const PLAYABLE_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "vidspark",
+  "vidlink",
+]);
+
+/**
  * Feature policy for the player frame: playback permissions only. With no
  * `sandbox` attribute (required for playback — see the note at the top of this
  * file), `referrerPolicy="no-referrer"` on the iframe stays the referrer guard.

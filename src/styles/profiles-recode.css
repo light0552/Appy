@@ -415,3 +415,22 @@
     animation: none;
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   The dashed seal ring is a 48-second continuous spin around an 84px
+   medallion — a constant compositor wake-up for pure decoration. The
+   desktop split-screen shelf's 18px glass is out of this range, so the
+   only other job here is a vh fallback for the frame height.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .profiles-seal__ring {
+    animation: none;
+  }
+
+  .page.profiles-page {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+}

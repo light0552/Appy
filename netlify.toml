@@ -47,6 +47,25 @@
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
 
+# Icons, fonts and brand art are content-stable and only regenerated on purpose,
+# so they can also be cached forever. If any of these files ever changes, either
+# give it a new filename or update the rules below — otherwise clients keep the
+# old bytes.
+[[headers]]
+  for = "/icons/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/fonts/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/brand/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
 # The app shell must be revalidated so a new deploy is picked up immediately.
 [[headers]]
   for = "/"

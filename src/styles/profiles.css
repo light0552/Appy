@@ -1523,3 +1523,50 @@
     align-items: flex-start;
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   The lobby's ambience is a 30px-blurred shaft on a 28s drift, and the
+   sticky filter strip is built from three blurred glass pills. Drop the
+   beam and flatten the pills; the glow wash, horizon and vignette keep
+   the light. Title/sub fades and the tile cascade are entrances and stay.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  /* A 44vmax × 155vmax filtered layer with a mask, looping forever. */
+  .profiles-ambient__beam {
+    display: none;
+    animation: none;
+  }
+
+  .profiles-admin-btn,
+  .profiles-filter__field,
+  .profiles-filter__count,
+  .profiles-page .sheet {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  /* These now sit straight on the glowing backdrop, so raise each fill
+     until its label keeps the contrast the blur used to provide. */
+  .profiles-admin-btn {
+    background-color: color-mix(in srgb, var(--surface-2) 82%, transparent);
+  }
+
+  .profiles-filter__field {
+    background-color: color-mix(in srgb, var(--surface-2) 84%, transparent);
+  }
+
+  .profiles-filter__count {
+    background-color: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  }
+
+  /* Older WebViews get a plain viewport height for the picker frame. */
+  .profiles-page {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  /* The 14px unlock halo is below the decorative-blur threshold and is
+     left as-is. */
+}

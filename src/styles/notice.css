@@ -606,3 +606,20 @@
     right: 16px;
   }
 }
+
+/* ==================================================================
+   Mobile / coarse-pointer performance
+   Every Sheet instance (unlock, blocked, library passcode, season
+   picker) is a full-width 28px glass panel over a dimmed backdrop — the
+   single most expensive surface in the app on a phone. Flatten it and
+   close the fill up slightly; the radial warmth and cream type remain.
+   The notice ticket's entrance is a one-shot and keeps running.
+   ================================================================== */
+
+@media (max-width: 767px), (pointer: coarse) and (max-width: 1023px) {
+  .sheet.sheet {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: color-mix(in srgb, var(--surface) 94%, transparent);
+  }
+}
